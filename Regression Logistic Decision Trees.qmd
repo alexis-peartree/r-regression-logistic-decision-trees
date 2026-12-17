@@ -1,0 +1,111 @@
+---
+title: "Regression Diagnostics, Logistic Models & Decision Trees"
+subtitle: "Applied R statistical modeling across sports compensation and myopia datasets"
+author: "Alexis Peartree"
+date: "2026-01-16"
+format:
+  html:
+    toc: true
+    code-fold: true
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+## Executive overview
+
+This academic portfolio adaptation uses two datasets to examine how modeling choices affect interpretation: baseball salary estimation and childhood myopia classification. It demonstrates **OLS**, **Breusch-Pagan testing**, **weighted least squares**, **weighted Gaussian GLM**, **logistic regression**, and **regression/classification trees**. The models are exploratory and are **not validated for deployment**.
+
+## 1. Baseball salary: OLS and diagnostics
+
+The `Hitters` dataset comes from the `ISLR` package. Salary is measured in **thousands of dollars**; records with missing values are excluded.
+
+```{r}
+library(ISLR)
+library(lmtest)
+library(tree)
+Hitters_clean <- na.omit(ISLR::Hitters)
+formula_salary <- Salary ~ AtBat + Hits + Walks + PutOuts + Assists + HmRun
+fit_ols <- lm(formula_salary, data = Hitters_clean)
+summary(fit_ols)
+lmtest::bptest(fit_ols)
+plot(fit_ols, which = 1)
+```
+
+**Interpretation.** The original analysis reports an OLS R-squared of **0.311**. A Breusch-Pagan statistic of **15.456** with **p = 0.01699** rejects constant error variance at the 5% significance level. Residual plots complement but do not replace the formal test; a curved smoother can also indicate functional-form misspecification.
+
+## 2. Addressing nonconstant variance: WLS and weighted GLM
+
+```{r}
+abs_res <- abs(residuals(fit_ols))
+fitted_ols <- fitted(fit_ols)
+fit_absres <- lm(abs_res ~ fitted_ols)
+plot(fitted_ols, abs_res,
+     xlab = "Fitted salary (OLS, $1,000s)",
+     ylab = "Absolute OLS residuals",
+     main = "Auxiliary regression for WLS")
+abline(fit_absres, col = "red", lwd = 2)
+
+estimated_scale <- pmax(abs(fitted(fit_absres)), 1e-6)
+wts <- 1 / estimated_scale^2
+fit_wls <- lm(formula_salary, data = Hitters_clean, weights = wts)
+fit_wglm <- glm(formula_salary, data = Hitters_clean,
+                weights = wts, family = gaussian())
+summary(fit_wls)
+summary(fit_wglm)
+lmtest::bptest(fit_wls)
+```
+
+**Interpretation.** The source exercise reports WLS R-squared of **0.1747**, versus **0.311** for OLS. These values use different weighting objectives and should **not** be treated as a direct apples-to-apples ranking. WLS and weighted Gaussian GLM give matching parameter estimates under the same formula and weights. Weighting is an attempt to model heteroskedasticity, **not a guarantee** that standard errors or inference are correct. Any production study would recheck diagnostics and evaluate alternative variance models or robust standard errors.
+
+## 3. Childhood myopia: logistic regression
+
+The locally supplied file `myopia.csv` has a **0/1 outcome** (`myopic`; 1 = yes) and includes age, activity, and parental myopia variables. This file's coding differs from the factor labels used in the `aplore3` package's documented version, so the analysis intentionally loads the supplied CSV.
+
+```{r}
+if (!file.exists("myopia.csv")) stop("Place myopia.csv in this directory")
+myopia <- read.csv("myopia.csv", row.names = 1, check.names = TRUE)
+needed <- c("myopic", "age", "female", "sports.hrs", "read.hrs", "mommy", "dadmy")
+stopifnot(all(needed %in% names(myopia)))
+stopifnot(all(na.omit(myopia$myopic) %in% c(0, 1)))
+myopia <- na.omit(myopia[, needed])
+formula_myopia <- myopic ~ age + female + sports.hrs + read.hrs + mommy + dadmy
+fit_logit <- glm(formula_myopia, family = binomial(link = "logit"), data = myopia)
+summary(fit_logit)
+round(cbind(log_odds = coef(fit_logit), odds_ratio = exp(coef(fit_logit))), 3)
+```
+
+**Interpretation.** In the original fitted model, an additional weekly hour of reading has an estimated **odds ratio of 2.22**, holding other included predictors constant. Parental (maternal) myopia has an estimated **odds ratio of 18.87** relative to the nonmyopic-mother reference group, conditional on included variables. These describe **odds**, not probability multipliers, and are associations rather than evidence of causation.
+
+## 4. Regression and classification trees
+
+```{r}
+fit_tree_salary <- tree::tree(formula_salary, data = Hitters_clean)
+plot(fit_tree_salary)
+text(fit_tree_salary, pretty = 0)
+title("Baseball Salary Regression Tree")
+
+# Convert 0/1 numeric outcome into a factor to get a CLASSIFICATION tree.
+myopia$myopic_class <- factor(myopia$myopic, levels = c(0, 1), labels = c("No", "Yes"))
+formula_class <- myopic_class ~ age + female + sports.hrs + read.hrs + mommy + dadmy
+fit_tree_myopia <- tree::tree(formula_class, data = myopia)
+plot(fit_tree_myopia)
+text(fit_tree_myopia, pretty = 0)
+title("Myopia Classification Tree")
+```
+
+**Interpretation.** Tree splits offer accessible, rule-based summaries. The salary tree predicts a continuous outcome, whereas the myopia tree predicts a categorical outcome. Without cross-validation or held-out data, these trees illustrate modeling skills rather than measured generalization performance.
+
+## Limitations and responsible use
+
+- Both exercises are **educational case studies**, not operational forecasts, compensation policy, or clinical guidance.
+- Outcomes are observational; effects must not be interpreted causally.
+- Model fitting and visuals here are in-sample; future work should assess test-set performance, calibration, and tree pruning.
+- The WLS weights require diagnostic validation; a positive weighting safeguard has been added for numerical stability.
+- Only publish `myopia.csv` if its redistribution terms allow it.
+
+## Data references
+
+- [ISLR Hitters documentation](https://rdrr.io/cran/ISLR/man/Hitters.html)
+- [aplore3 myopia dataset documentation](https://rdrr.io/cran/aplore3/man/myopia.html)
